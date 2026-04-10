@@ -1,3 +1,12 @@
+---
+title: CyberSecOps Ultra V4
+emoji: 🛡️
+colorFrom: red
+colorTo: blue
+sdk: docker
+pinned: false
+---
+
 # CyberSecOps Ultra v4
 
 **Production-grade POMDP cybersecurity SOC simulator for LLM benchmarking and RL training.**
@@ -253,3 +262,16 @@ If you use CyberSecOps Ultra v4 in research, please cite:
 ## License
 
 MIT License — see LICENSE file.
+=======
+---
+title: Cybeopss
+emoji: 📉
+colorFrom: yellow
+colorTo: indigo
+sdk: docker
+pinned: false
+license: mit
+---
+
+Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+>>>>>>> 699fa8ee9ecfbfab202433e6b15c9dddab5b2656
