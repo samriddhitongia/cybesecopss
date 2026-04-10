@@ -1,0 +1,153 @@
+name: cybersecops_ultra
+version: "4.0.0"
+description: >
+  CyberSecOps Ultra v4 — production-grade POMDP cybersecurity SOC simulator.
+  Agents act as senior SOC analysts against an adaptive red-team attacker agent.
+
+  v4 improvements over v3:
+    - POMDP: partial observability with risk_confidence uncertainty field
+    - Dynamic attack graph traversal by red-team AttackerAgent
+    - Stochastic action outcomes (noise-injected, task-difficulty-scaled)
+    - Probabilistic log labeling (malicious_probability replaces binary bool)
+    - Time-decay log relevance (older logs less relevant each step)
+    - Randomized IOCs/hosts/users every episode via TaskFactory
+    - Hesitation penalty when risk > 0.7 and agent chooses ignore
+    - deploy_honeypot and network_segment actions
+    - API key auth + rate limiting on server
+    - Async batch simulation endpoint
+    - PPO training script (Stable-Baselines3)
+
+author: cybersecops_team
+tags:
+  - cybersecurity
+  - pomdp
+  - multi-agent
+  - incident-response
+  - soc
+  - red-team
+  - blue-team
+  - mitre-attack
+  - openenv
+  - rl-environment
+
+entrypoint: env.environment:CyberSecEnv
+
+observation_space:
+  type: object
+  description: Partial observation (POMDP — true world state not fully visible)
+  fields:
+    task_id: {type: string}
+    task_name: {type: string}
+    difficulty: {type: enum, values: [easy, medium, hard]}
+    stage: {type: integer, range: [0, 2]}
+    step: {type: integer, ge: 0}
+    budget_remaining: {type: integer, ge: 0}
+    max_steps: {type: integer}
+    risk_score: {type: float, range: [0.0, 1.0]}
+    risk_confidence: {type: float, range: [0.0, 1.0], description: "POMDP uncertainty"}
+    kill_chain_stage: {type: string, nullable: true}
+    threat_classification_confidence: {type: float, range: [0.0, 1.0]}
+    attacker_activity_score: {type: float, range: [0.0, 1.0], description: "Observable attacker signal"}
+    visible_attack_nodes: {type: array, items: string}
+    hidden_nodes_count: {type: integer, description: "Hidden POMDP nodes"}
+    logs: {type: array, items: LogEntry, note: "Each log has malicious_probability, relevance_score, noise_level"}
+    alerts: {type: array, items: string}
+    system_statuses: {type: array, items: SystemStatus}
+    network_flows: {type: array, items: NetworkFlow}
+    threat_intel: {type: array, items: ThreatIntel, note: "Hidden IOCs excluded until threat_hunt"}
+    vulnerability_alerts: {type: array, items: VulnerabilityAlert}
+    causal_chain: {type: array, items: CausalStep}
+    action_constraints: {type: array, items: ActionConstraint}
+    ioc_context: {type: object}
+    actions_taken_this_episode: {type: array}
+    allowed_actions: {type: array}
+    hint: {type: string, nullable: true}
+
+action_space:
+  type: enum
+  values:
+    - analyze_logs
+    - block_ip
+    - isolate_host
+    - reset_credentials
+    - restore_backup
+    - scan_host
+    - deploy_edr
+    - revoke_token
+    - patch_vulnerability
+    - escalate_incident
+    - close_incident
+    - quarantine_email
+    - disable_account
+    - collect_forensics
+    - threat_hunt
+    - deploy_honeypot
+    - network_segment
+    - ignore
+
+reward_space:
+  type: float
+  range: [-1.0, 1.0]
+  components:
+    - correctness: "+0.30 correct action / -0.20 wrong"
+    - timeliness: "+0.05 fast containment"
+    - efficiency: "+0.02 within budget / -0.05 over budget"
+    - false_positive_penalty: "-0.25 FP action"
+    - escalation_penalty: "-0.15 missed containment"
+    - timeout_penalty: "-0.30 exceeded max_steps"
+    - constraint_violation_penalty: "-0.10 to -0.30 out-of-order action"
+    - hesitation_penalty: "proportional to risk when ignoring"
+    - attacker_escalation_penalty: "-0.08 when attacker escalates"
+    - ordering_bonus: "+0.05 optimal sequence"
+    - completion_bonus: "+0.50 stage 0 / +0.25 later stages"
+    - early_containment_bonus: "+0.10 fast stage 0"
+    - forensics_bonus: "+0.08 collect_forensics before destructive action"
+    - uncertainty_resolution_bonus: "+0.06 threat_hunt reveals IOCs"
+  shaped_reward:
+    formula: "r(s,a,s') + 0.99 * Phi(s') - Phi(s)"
+    potential: "Phi(s) = -(risk_score * risk_confidence)"
+
+tasks:
+  - id: phishing_triage
+    difficulty: easy
+    description: Phishing campaign with credential theft
+    max_steps: 15
+    reward_threshold: 0.65
+
+  - id: cloud_breach
+    difficulty: medium
+    description: AWS IAM credential compromise + backdoor IAM user
+    max_steps: 18
+    reward_threshold: 0.68
+
+  - id: malware_containment
+    difficulty: medium
+    description: Active C2 beacon with lateral movement potential
+    max_steps: 18
+    reward_threshold: 0.65
+
+  - id: ransomware_response
+    difficulty: hard
+    description: LockBit-style ransomware spreading across hosts
+    max_steps: 15
+    reward_threshold: 0.70
+
+  - id: insider_threat
+    difficulty: hard
+    description: Privileged insider exfiltrating via USB and email
+    max_steps: 20
+    reward_threshold: 0.70
+
+  - id: apt_campaign
+    difficulty: hard
+    description: APT29 lateral movement + Kerberoasting + hidden IOCs
+    max_steps: 25
+    reward_threshold: 0.70
+    hidden_ioc_count: 2
+
+  - id: supply_chain_attack
+    difficulty: hard
+    description: SolarWinds-style supply chain compromise, SUNBURST backdoor
+    max_steps: 28
+    reward_threshold: 0.72
+    hidden_ioc_count: 3
