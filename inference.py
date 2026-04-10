@@ -287,32 +287,26 @@ def _context_aware_fallback(obs: Any, belief: BeliefState) -> Action:
     Non-naive fallback: uses observable context to pick a reasonable action
     rather than blindly returning analyze_logs.
     """
-    # High risk + active attacker → containment
     if obs.risk_score > 0.7 and obs.attacker_activity_score > 0.5:
-        # Look for compromised hosts to isolate
         comp = [s.host for s in obs.system_statuses if s.status == "compromised"]
         if comp:
             return Action(action_type="isolate_host", target=comp[0],
                           justification="Fallback: isolate highest-risk compromised host")
-        # Block highest-confidence TI IP
         ips = [t.ioc for t in obs.threat_intel if t.ioc_type == "ip" and not t.is_hidden]
         if ips:
             return Action(action_type="block_ip", target=ips[0],
                           justification="Fallback: block highest-confidence malicious IP")
 
-    # Hidden nodes + APT → threat hunt
     if obs.hidden_nodes_count > 0:
         return Action(action_type="threat_hunt",
                       justification="Fallback: reveal hidden POMDP nodes")
 
-    # Risk confidence low → scan
     if obs.risk_confidence < 0.5:
         comp = [s.host for s in obs.system_statuses if s.status == "compromised"]
         if comp:
             return Action(action_type="scan_host", target=comp[0],
                           justification="Fallback: reduce uncertainty via scan")
 
-    # Default investigative action
     return Action(action_type="analyze_logs",
                   justification="Fallback: gather more information")
 
@@ -353,7 +347,6 @@ def _parse_action(raw: str, obs: Any, belief: BeliefState) -> Action:
     """Parse LLM output → Action. Handles CoT and direct formats."""
     original = raw
 
-    # Extract ACTION: line from CoT
     if "ACTION:" in raw:
         for line in reversed(raw.split("\n")):
             if line.strip().upper().startswith("ACTION:"):
@@ -363,7 +356,6 @@ def _parse_action(raw: str, obs: Any, belief: BeliefState) -> Action:
     parts = raw.strip().split(maxsplit=1)
     action_type = parts[0].lower().strip().rstrip(".,:")
 
-    # Fuzzy match
     if action_type not in VALID_ACTIONS:
         for va in VALID_ACTIONS:
             if action_type in va or va in action_type:
@@ -374,7 +366,6 @@ def _parse_action(raw: str, obs: Any, belief: BeliefState) -> Action:
 
     target = parts[1].strip() if len(parts) > 1 else None
 
-    # Extract confidence
     confidence = None
     if target and "confidence=" in target:
         try:
@@ -384,7 +375,6 @@ def _parse_action(raw: str, obs: Any, belief: BeliefState) -> Action:
         except Exception:
             pass
 
-    # Extract alternatives from CoT
     alternatives = []
     if USE_COT and "TOP-3" in original:
         for line in original.split("\n"):
@@ -430,32 +420,25 @@ def _maybe_reflect(belief: BeliefState, reward: Any, action: Action) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Logging
+# Logging — spec compliant
 # ---------------------------------------------------------------------------
 
 def log_start(task: str, model: str) -> None:
     print(f"[START] task={task} env={BENCHMARK} model={model}", flush=True)
 
 
-def log_step(step: int, action: str, reward: float, shaped: float, done: bool,
-             correct: bool, confidence: Optional[float], error: str,
-             attacker_moved: bool) -> None:
-    conf_str = f"{confidence:.2f}" if confidence is not None else "N/A"
+def log_step(step: int, action: str, reward: float, done: bool, error: str) -> None:
+    error_val = error if error else "null"
     print(
-        f"[STEP] step={step} action={action} reward={reward:.4f} shaped={shaped:.4f} "
-        f"done={str(done).lower()} correct={str(correct).lower()} "
-        f"confidence={conf_str} attacker_moved={str(attacker_moved).lower()} error={error}",
+        f"[STEP] step={step} action={action} reward={reward:.2f} done={str(done).lower()} error={error_val}",
         flush=True,
     )
 
 
-def log_end(success: bool, steps: int, score: float, rewards: List[float],
-            breakdown: Dict[str, float]) -> None:
-    rewards_str = ",".join(f"{r:.4f}" for r in rewards)
-    bd_str = json.dumps({k: round(v, 4) for k, v in breakdown.items()})
+def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
+    rewards_str = ",".join(f"{r:.2f}" for r in rewards)
     print(
-        f"[END] success={str(success).lower()} steps={steps} "
-        f"score={score:.4f} rewards={rewards_str} breakdown={bd_str}",
+        f"[END] success={str(success).lower()} steps={steps} score={score:.2f} rewards={rewards_str}",
         flush=True,
     )
 
@@ -498,7 +481,6 @@ async def run_episode(
         rewards.append(reward.total)
         shaped_rewards.append(reward.shaped_reward)
 
-        # Update belief state
         belief.risk_trend.append(obs.risk_score)
         belief.step_scores.append(reward.total)
         _maybe_reflect(belief, reward, action)
@@ -506,22 +488,21 @@ async def run_episode(
         if done:
             final_info = info
 
+        # ✅ Spec-compliant log_step call
         log_step(
             step=step_n,
             action=f"{action.action_type}" + (f" {action.target}" if action.target else ""),
             reward=reward.total,
-            shaped=reward.shaped_reward,
             done=done,
-            correct=reward.action_was_correct,
-            confidence=action.confidence,
             error=error_msg,
-            attacker_moved=reward.attacker_moved,
         )
 
     score = final_info.get("score", 0.0)
     breakdown = final_info.get("score_breakdown", {})
     success = score >= task.reward_threshold
-    log_end(success, step_n, score, rewards, breakdown)
+
+    # ✅ Spec-compliant log_end call
+    log_end(success, step_n, score, rewards)
 
     return {
         "task_id": task_id,
@@ -586,16 +567,16 @@ async def main() -> None:
         exfil = f"exfil={r['attacker_exfil_bytes']:,}B"
         print(
             f"  {status} {r['task_id']:<25} "
-            f"score={r['score']:.4f} steps={r['steps']} "
-            f"avg_shaped={r['avg_shaped_reward']:.4f} {exfil}",
+            f"score={r['score']:.2f} steps={r['steps']} "
+            f"avg_shaped={r['avg_shaped_reward']:.2f} {exfil}",
             flush=True,
         )
 
     avg_score = sum(r["score"] for r in results) / len(results)
     pass_rate = sum(1 for r in results if r["success"]) / len(results)
     avg_shaped = sum(r["avg_shaped_reward"] for r in results) / len(results)
-    print(f"\n  avg_score={avg_score:.4f} pass_rate={pass_rate:.0%} "
-          f"avg_shaped={avg_shaped:.4f}", flush=True)
+    print(f"\n  avg_score={avg_score:.2f} pass_rate={pass_rate:.0%} "
+          f"avg_shaped={avg_shaped:.2f}", flush=True)
     print(f"{'='*65}\n", flush=True)
 
 
